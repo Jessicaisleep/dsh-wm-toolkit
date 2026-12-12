@@ -55,7 +55,7 @@ function check(name, fn) {
 const BRIDGED = 'lark-link:dm:oc_2a58532568e31412e69a47fc0cbb31f6:mujqtyuo8ej7:0';
 /** 普通会话 id：只含 `[A-Za-z0-9._-]`，转义前后相同（所以一直没暴露这个 bug）。 */
 const PLAIN = 'session-8c5d8123-cce9-4c85-9532-6a00c36a92fa';
-const CWD = 'D:\\DSH工作区';
+const CWD = 'E:\\DSHWORK';
 
 function makeSite() {
   const root = mkdtempSync(join(tmpdir(), 'wm-escaped-'));

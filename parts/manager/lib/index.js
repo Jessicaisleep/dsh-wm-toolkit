@@ -1339,7 +1339,6 @@ ${rest}`, "utf8");
       try { projects = await readdir(root, { withFileTypes: true }); }
       catch { return void 0; }
       const encoded = encodeSessionSegment(sessionId);
-      const { createRequire } = await import("node:module"); const require_ = createRequire(import.meta.url); const { zstdDecompressSync } = require_("node:zlib");
       for (const proj of projects) {
         if (!proj.isDirectory()) continue;
         for (const candidate of [encoded, sessionId]) {
@@ -1351,26 +1350,20 @@ ${rest}`, "utf8");
               const buf = await readFile(filePath);
               let content;
               if (filename.endsWith(".zstd")) {
-                // Node's zstdDecompressSync only decodes the FIRST frame in a
-                // multi-frame file; DSH writes one frame per batch, so a real
-                // artifact contains many concatenated frames and the rest is
-                // otherwise silently lost. Walk every magic-prefixed frame and
-                // concatenate their plaintexts.
-                const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
-                const plaintexts = [];
-                let pos = 0;
-                while (pos < buf.length) {
-                  const next = buf.indexOf(ZSTD_MAGIC, pos);
-                  if (next < 0) break;
-                  try {
-                    plaintexts.push(zstdDecompressSync(buf.subarray(next)));
-                  } catch {
-                    break;
-                  }
-                  pos = next + 4;
+                // Same contract as the scan above: walk every complete frame
+                // via the strict scanner, never a "decode each magic offset to
+                // end-of-file" loop -- that re-decodes the trailing frames for
+                // every offset, duplicating their plaintext and degrading to
+                // O(n^2) memory (it threw ERR_MEMORY_ALLOCATION_FAILED on a
+                // 4880-frame artifact). A torn final frame is still readable:
+                // the scanner reports it separately and we keep the frames
+                // that parsed.
+                try {
+                  const { content: decoded } = await decompressAllZstdFrames(buf);
+                  content = decoded.toString("utf8");
+                } catch {
+                  continue;
                 }
-                if (plaintexts.length === 0) continue;
-                content = Buffer.concat(plaintexts).toString("utf8");
               } else {
                 content = buf.toString("utf8");
               }

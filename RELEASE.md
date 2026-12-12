@@ -98,7 +98,7 @@
 ## 1. 构建与自检
 
 ```powershell
-cd "D:\DSH工作区\DSH插件\dsh-wm-toolkit"
+cd "E:\DSHWORK\DSH插件\dsh-wm-toolkit"
 
 node build.mjs          # 生成 lib/index.js + lib/client.js
 node tests/run-all.mjs  # 三半离线测试（当前 15 套：recall + manager + delete）
@@ -109,7 +109,7 @@ node tests/run-all.mjs  # 三半离线测试（当前 15 套：recall + manager 
 > ```powershell
 > $env:ELECTRON_RUN_AS_NODE='1'
 > $exe='D:\Program Files (x86)\DSH Desktop\DSH Desktop.exe'
-> & $exe "D:\DSH工作区\DSH插件\dsh-wm-toolkit\build.mjs"
+> & $exe "E:\DSHWORK\DSH插件\dsh-wm-toolkit\build.mjs"
 > ```
 >
 > `lib/` 是**生成物**，别手改：改完 `parts/` 一定要重跑 `build.mjs`，否则
@@ -124,7 +124,7 @@ node tests/run-all.mjs  # 三半离线测试（当前 15 套：recall + manager 
 ## 2. 打包内容检查
 
 ```bash
-cd D:\DSH工作区\DSH插件\dsh-wm-toolkit
+cd E:\DSHWORK\DSH插件\dsh-wm-toolkit
 npm pack --dry-run
 ```
 
@@ -190,7 +190,7 @@ npm pack --dry-run
 ### 3.2 发新版（打 tag 即发）
 
 ```powershell
-cd "D:\DSH工作区\DSH插件\dsh-wm-toolkit"
+cd "E:\DSHWORK\DSH插件\dsh-wm-toolkit"
 
 # 1) 改代码 / 升版本：package.json 的 version 与 CHANGELOG.md
 # 2) 本地构建自检
@@ -212,12 +212,12 @@ git tag v0.2.10; git push origin v0.2.10
 > 所以重复推同一个 tag 不会变红，也不会重复发布 —— 但也意味着**别指望"重推一次"能补救**：
 > 版本号必须是新的。
 
-> **推不上去时**（github.com 时段性抽风）：`D:\DSH工作区\github-helper\push-with-retry.ps1`
+> **推不上去时**（github.com 时段性抽风）：`E:\DSHWORK\github-helper\push-with-retry.ps1`
 > 会自动起本地换 IP 代理并重试到成功：
 >
 > ```powershell
-> pwsh -File "D:\DSH工作区\github-helper\push-with-retry.ps1" `
->   -Repo "D:\DSH工作区\DSH插件\dsh-wm-toolkit" -Minutes 30
+> pwsh -File "E:\DSHWORK\github-helper\push-with-retry.ps1" `
+>   -Repo "E:\DSHWORK\DSH插件\dsh-wm-toolkit" -Minutes 30
 > # tag 不在该脚本范围内，代理起着时单独推：
 > git -c http.proxy=http://127.0.0.1:8899 push origin v0.2.10
 > ```

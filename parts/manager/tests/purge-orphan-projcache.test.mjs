@@ -33,7 +33,7 @@ function check(name, fn) {
   }
 }
 
-const CWD = 'D:\\DSH工作区\\银河战力党';
+const CWD = 'E:\\DSHWORK\\银河战力党';
 const ALIVE = 'session-alive-1111';
 const GHOST_STUB = 'session-ghost-2222'; // 工件已删、只剩缓存行
 const GHOST_OLD = 'session-ghost-3333'; // 同上，另一代（缓存行里带 cwd）

@@ -52,7 +52,7 @@ function check(name, fn) {
 
 /** 线上实际出故障的那个会话 id 与 cwd（复刻现场）。 */
 const SESSION = 'session-f922fa6b-bf05-4a68-ba17-7226604d7fbe';
-const CWD = 'D:\\DSH工作区';
+const CWD = 'E:\\DSHWORK';
 
 const frame = (text) => zlib.zstdCompressSync(Buffer.from(text, 'utf8'), {
   params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 },

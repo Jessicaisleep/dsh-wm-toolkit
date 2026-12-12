@@ -33,8 +33,8 @@ function check(name, fn) {
   }
 }
 
-const CWD_NEW = 'D:\\DSH工作区\\银河战力党';
-const CWD_OLD = 'D:\\DSH工作区\\旧名字';
+const CWD_NEW = 'E:\\DSHWORK\\银河战力党';
+const CWD_OLD = 'E:\\DSHWORK\\旧名字';
 const SID = 'session-8c5d8123-cce9-4c85-9532-6a00c36a92fa';
 
 function makeSite() {

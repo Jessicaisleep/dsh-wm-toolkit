@@ -67,7 +67,7 @@ position/display/opacity/zIndex/inset/transform/overflow/clipPath 经 `reportCli
 - `node build.mjs` → `lib/client.js` 363,130 字节、3 个半边；
 - `node --check lib/client.js` exit 0；`node tests/run-all.mjs` → **24/24 套通过**；
 - 真机 UIA：右键 `DSH工作区` → 菜单出现「迁移工作区…」，位于「删除工作区」正上方；
-  点击后弹出迁移对话框（「当前路径：D:\DSH工作区」+「选择文件夹…」）；
+  点击后弹出迁移对话框（「当前路径：E:\DSHWORK」+「选择文件夹…」）；
   旧的「更多」菜单里只剩官方两项，双入口已清除。
 - 真机复现「删除会话」：点标题栏按钮 → **截图里能看到确认框**（修复前一个像素都没有）；
   点「确认删除」→ 工件目录与 projcache 双双消失、侧栏该行消失。

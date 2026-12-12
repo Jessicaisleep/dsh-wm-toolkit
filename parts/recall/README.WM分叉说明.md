@@ -42,21 +42,21 @@
 
 ```
 D:\Program Files (x86)\DSH_Data\profiles\story\package.json
-  dependencies: "dsh-message-recall-wm": "file:D:/DSH工作区/DSH插件/dsh-message-recall-wm"
+  dependencies: "dsh-message-recall-wm": "file:E:/DSHWORK/DSH插件/dsh-message-recall-wm"
   dsh.profile.bundles: [ …, "dsh-session-manager-wm", "dsh-message-recall-wm" ]
 ```
 
 注意：pnpm 对 `file:` 依赖在 Windows 上是**实体副本**（`node_modules\dsh-message-recall-wm`，不是符号链接）。
-所以**改了 `D:\DSH工作区\DSH插件\dsh-message-recall-wm` 里的源码后，必须同步到部署副本**，否则运行的是旧代码：
+所以**改了 `E:\DSHWORK\DSH插件\dsh-message-recall-wm` 里的源码后，必须同步到部署副本**，否则运行的是旧代码：
 
 ```powershell
-$src='D:\DSH工作区\DSH插件\dsh-message-recall-wm'
+$src='E:\DSHWORK\DSH插件\dsh-message-recall-wm'
 $dst='D:\Program Files (x86)\DSH_Data\profiles\story\node_modules\dsh-message-recall-wm'
 Copy-Item "$src\lib\*" "$dst\lib\" -Force
 Copy-Item "$src\cordis.patch.yml","$src\package.json" $dst -Force
 ```
 
-（或者直接 `dsh plugin --profile story remove dsh-message-recall-wm` 再 `add "file:D:/DSH工作区/DSH插件/dsh-message-recall-wm"`。）
+（或者直接 `dsh plugin --profile story remove dsh-message-recall-wm` 再 `add "file:E:/DSHWORK/DSH插件/dsh-message-recall-wm"`。）
 
 ⚠️ DSH Desktop 运行期间，它已打开的插件文件（`lib/client.js`、`cordis.patch.yml` 等）是**被占用的**，Copy-Item 会报"正由另一进程使用"。所以同步前先退出 DSH Desktop，或改用上面的 `remove` + `add` 流程。
 
@@ -77,7 +77,7 @@ dsh plugin --profile story add npm:dsh-message-recall
 
 ```powershell
 $env:ELECTRON_RUN_AS_NODE='1'
-& "D:\Program Files (x86)\DSH Desktop\DSH Desktop.exe" "D:\DSH工作区\DSH插件\dsh-message-recall-wm\tests\wm-assistant-edit.test.mjs"
+& "D:\Program Files (x86)\DSH Desktop\DSH Desktop.exe" "E:\DSHWORK\DSH插件\dsh-message-recall-wm\tests\wm-assistant-edit.test.mjs"
 ```
 
 20 项断言，覆盖：行数不变、header 逐字节不变、帧 0 契约、只有目标行变化、`seq/time/type` 保持、非 text 块（reasoning / tool-call）原样保留、往返解码、三条定位路径、`replaceAllTextInMessage` 选项、以及边界解析的 6 种情形（保留目标回合 / 只给 turn / 非助手消息 / 未闭合回合 / 无文本块 / 会话不存在）。

@@ -26,22 +26,39 @@ const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 
 // ---------------------------------------------------------------- 纯函数（可离线测试）
 
-/** 把 zstd 多帧工件解成完整文本（DSH 每批写一帧，必须逐帧解）。 */
+/** 把 zstd 多帧工件解成完整文本（DSH 每批写一帧）。
+ *
+ * 两条通道，按代价从低到高：
+ *   1. 整包解：Node 的 zstdDecompressSync 本身就吃「拼接帧」，一次就能解完所有帧。
+ *      这是快路径（实测 4880 帧 / 7.7MB 工件比逐帧快 3.5 倍）。
+ *   2. 逐帧兜底：整包失败基本只有一种原因——末帧写到一半（torn）。此时按魔数切帧、
+ *      每帧只喂 `[start, 下一帧开头)` 这一小段。**切帧必须给出上界**：早先写成
+ *      `subarray(next)`（一直解到文件尾）会让每一帧都把后续帧重解一遍，
+ *      文本重复、复杂度退化成 O(n²)，4880 帧的工件会直接 ERR_MEMORY_ALLOCATION_FAILED。
+ */
 export function decodeArtifactBuffer(buffer, filename) {
   if (!String(filename || '').endsWith('.zstd')) return buffer.toString('utf8');
-  const plaintexts = [];
+
+  try {
+    return zlib.zstdDecompressSync(buffer).toString('utf8');
+  } catch { /* torn 末帧，走逐帧兜底 */ }
+
+  const starts = [];
   let pos = 0;
   while (pos < buffer.length) {
     const next = buffer.indexOf(ZSTD_MAGIC, pos);
     if (next < 0) break;
-    let text = null;
-    try {
-      text = zlib.zstdDecompressSync(buffer.subarray(next));
-    } catch {
-      break;
-    }
-    plaintexts.push(text);
+    starts.push(next);
     pos = next + 4;
+  }
+  const plaintexts = [];
+  for (let i = 0; i < starts.length; i += 1) {
+    const end = i + 1 < starts.length ? starts[i + 1] : buffer.length;
+    try {
+      plaintexts.push(zlib.zstdDecompressSync(buffer.subarray(starts[i], end)));
+    } catch {
+      break; // torn 帧及其之后的帧都不可信，停在这里
+    }
   }
   if (plaintexts.length === 0) throw new Error('zstd 工件里没有可解帧');
   return Buffer.concat(plaintexts).toString('utf8');
