@@ -28,7 +28,8 @@
 import { cp, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { createDshAdapter } from "./compat/dsh-adapter.js";
 import { decompressAllZstdFrames } from "./compat/zstd-frames.js";
 import { LOG_NAMES, deleteSessionFiles, encodeSegment, findSessionLog, listSessions, projectKey, purgeOrphanProjcache, readHeader, reconcileProjcacheForSession, reconcileProjcacheIdentity, relocateSessions } from "./wm-relocate.js";
@@ -314,7 +315,29 @@ export function apply(ctx) {
    *
    * fail-closed：服务在、但取准入时抛错 → 503（绝不因为"读不出决定"就放行）。
    */
-  const rejectionFor = (req) => {
+  const rejectionFor = (req, peer) => {
+    /* 内核已经把完整鉴权跑完了：webServer.authorize() 先过 `webserver/authorize`
+       钩子（连接层的信任栅栏 + 凭证验证），只有放行才会带着 `admission.peer`
+       调到这里。那个 peer 就是**已经验证过的身份**。
+
+       插件曾经无视它、再用 `ctx.get("connection")` 复查一遍 —— 但在 cordis 里
+       这个半边读不到 `connection`（它不在 inject 列表、且服务查找按 isolate
+       作用域解析），`ctx.get` 返回 undefined，于是把内核刚放行的合法请求判成
+       503 "认证服务不可用"。用户看到的就是「确认删除后没反应」。
+
+       所以：内核给了 peer 就以它为准，不再自己重查。只有 peer 缺席（旧宿主 /
+       anonymous 路由）时才回落到下面的兼容逻辑。 */
+    if (peer !== undefined && peer !== null) {
+      if (peer?.signal?.aborted) return 401;
+      const kind = peer?.principal?.kind;
+      if (kind !== "owner") {
+        try {
+          ctx.logger?.warn?.("session-manager: 拒绝请求（connection/not-owner）");
+        } catch { /* 旁观 */ }
+        return 403;
+      }
+      return undefined;
+    }
     let decision;
     try {
       const connection = connectionService();
@@ -352,10 +375,41 @@ export function apply(ctx) {
       if (reason !== undefined) decision = { status: 403, source: "structural", reason };
     }
     if (decision === undefined) return undefined;
+    /* 诊断必须落盘。宿主 ctx.logger 默认只进桌面端日志文件、且桌面端崩溃日志
+       经常被轮转掉 —— 上次排查"确认删除后没反应"时，日志里只剩客户端那句
+       "认证服务未就绪"，看不出是 503 的哪一个分支（服务缺失 / admit 抛错），
+       于是整轮排查都在猜。这里把分支原因同时写进行内 JSON 响应和插件自己的
+       dsh-wm-toolkit.log，下一次复现能直接定位。 */
     try {
       ctx.logger?.warn?.(`session-manager: 拒绝请求（${decision.source}/${decision.reason}）`);
     } catch {
       /* 诊断是旁观的，不能改变 HTTP 决定 */
+    }
+    try {
+      appendFileSync(
+        join(process.env.DSH_HOME || join(homedir(), ".dsh"), "dsh-wm-toolkit.log"),
+        JSON.stringify({
+          t: new Date().toISOString(),
+          level: "warn",
+          plugin: "dsh-wm-toolkit",
+          message: "session-manager 拒绝请求",
+          data: {
+            source: decision.source,
+            reason: decision.reason,
+            status: decision.status,
+            method: req?.method ?? null,
+            url: typeof req?.url === "string" ? req.url.slice(0, 300) : (req?.url?.pathname ?? null),
+            host: req?.headers?.host ?? null,
+            origin: req?.headers?.origin ?? null,
+            secFetchSite: req?.headers?.["sec-fetch-site"] ?? null,
+            hasCookie: typeof req?.headers?.cookie === "string" && req.headers.cookie.includes("dsh-desktop-session"),
+            connectionPresent: connectionService() !== undefined,
+          },
+        }) + "\n",
+        "utf8",
+      );
+    } catch {
+      /* 落盘失败同样不能改变 HTTP 决定 */
     }
     return decision.status;
   };
@@ -1634,10 +1688,11 @@ ${rest}`, "utf8");
   ctx.effect(() => ctx.webServer.register({
     kind: "prefix",
     path: API_PREFIX,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       // 鉴权必须发生在**读 body、解析 JSON、任何业务操作之前**：这几条路由能删会话、
       // 搬工作区目录，是特权面。详见函数上方的注释。
-      const rejected = rejectionFor(req);
+      // 第三参 peer 是内核 authorize() 放行时给出的已验证身份。
+      const rejected = rejectionFor(req, peer);
       if (rejected !== undefined) {
         return send(res, rejected, {
           ok: false,

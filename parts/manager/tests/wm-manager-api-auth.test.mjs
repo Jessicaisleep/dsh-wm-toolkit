@@ -86,7 +86,7 @@ async function mount({ connection, headerHost = '127.0.0.1:43120' } = {}) {
     // 半边可能因为缺服务而抛错；鉴权门在 register 之前就装好了，这里只取路由。
   }
 
-  const request = async ({ path = '/workspaces', method = 'GET', headers = {}, body = null } = {}) => {
+  const request = async ({ path = '/workspaces', method = 'GET', headers = {}, body = null, peer = undefined } = {}) => {
     let route = null;
     for (const candidate of routes.values()) {
       if (candidate.kind === 'prefix' && candidate.path === API_PREFIX) {
@@ -125,7 +125,7 @@ async function mount({ connection, headerHost = '127.0.0.1:43120' } = {}) {
         resolve();
       };
     });
-    Promise.resolve(route.handler(req, res)).catch(() => {});
+    Promise.resolve(route.handler(req, res, peer)).catch(() => {});
     queueMicrotask(() => {
       (listeners.data || []).forEach((cb) => cb(Buffer.from(body === null ? '' : JSON.stringify(body))));
       (listeners.end || []).forEach((cb) => cb());
@@ -188,6 +188,41 @@ await check('鉴权发生在读 body 之前：POST 未授权时不消费请求�
   const res = await request({ path: '/delete', method: 'POST', body: { sessionId: 'x' } });
   assert.equal(res.statusCode, 403, `应 403，实际 ${res.statusCode}`);
   assert.equal(res.body.ok, false);
+});
+
+// ---------------------------------------------------------------- 内核已放行的 peer
+//
+// 回归：确认删除后没反应（2026-12-13，用户实测）。
+//
+// webServer 的 handle() 先跑 authorize()（连接层信任栅栏 + 凭证验证），只有放行
+// 才会把 `admission.peer` 当第三参交给路由 handler。插件过去无视这个 peer，又用
+// `ctx.get("connection")` 复查一遍；而 manager 半边读不到 connection（不在 inject、
+// 按 isolate 作用域解析），于是把内核刚放行的合法请求判成 503「认证服务不可用」。
+// 症状就是：确认框弹出、点确认、什么也没发生。
+
+await check('内核已放行并传入 owner peer → 放行（即便 ctx.get("connection") 取不到）', async () => {
+  // connection: undefined 精确复现线上形态：内核放行了，但插件自己查不到服务。
+  const { request } = await mount({ connection: undefined });
+  const res = await request({ path: '/workspaces', peer: { principal: { kind: 'owner' } } });
+  assert.notEqual(res.statusCode, 503, '内核已放行的 owner 请求不能回 503');
+  assert.notEqual(res.statusCode, 403, '内核已放行的 owner 请求不能回 403');
+});
+
+await check('内核放行但主体不是 owner → 403（删会话/搬目录是特权操作）', async () => {
+  const { request } = await mount({ connection: undefined });
+  const res = await request({ path: '/delete', method: 'POST', body: { sessionId: 'x' }, peer: { principal: { kind: 'guest' } } });
+  assert.equal(res.statusCode, 403, `非 owner 应 403，实际 ${res.statusCode}`);
+});
+
+await check('内核放行的 peer 已中止 → 401（不能对失效会话动手）', async () => {
+  const { request } = await mount({ connection: undefined });
+  const controller = new AbortController();
+  controller.abort();
+  const res = await request({
+    path: '/workspaces',
+    peer: { principal: { kind: 'owner' }, signal: controller.signal },
+  });
+  assert.equal(res.statusCode, 401, `已中止应 401，实际 ${res.statusCode}`);
 });
 
 // ---------------------------------------------------------------- 结构栅栏

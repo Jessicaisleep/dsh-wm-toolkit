@@ -17,3 +17,8 @@ lib/*.tmp
 _logs/
 _probe*.mjs
 
+# 排查时的 asar 反编译产物与上游包副本（同样是取证材料，体积大且可再生）
+_extract.mjs
+_tmp/
+_tmp2/
+

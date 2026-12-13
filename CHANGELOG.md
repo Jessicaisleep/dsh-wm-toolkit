@@ -4,6 +4,37 @@
 半边各自的详细变更史保留在 `parts/recall/CHANGELOG-WM.md` 与 `parts/manager/CHANGELOG.md`；
 本文件只记录**面向使用者**的包级版本。
 
+## 0.2.23 — 2026-12-14
+
+### 修：确认删除后没反应（会话管理半边 503）
+
+用户实测症状：点删除 → 出现确认框 → 点「确认删除」→ 什么也没发生。
+宿主日志里对应的是 8 条 `操作失败（delete）：DSH 认证服务未就绪或不可用，为保护数据安全已拒绝请求`。
+
+根因在 `/session-manager/api` 前缀路由的鉴权门：它**把内核已经放行的请求又判成了 503**。
+
+DSH 的 `webServer` 处理顺序是「先 `authorize()`（连接层信任栅栏 + 凭证验证）→ 只有放行才
+带着 `admission.peer` 调 handler」。但 `parts/manager` 的 handler 签名是 `(req, res)`，
+**丢掉了这个已经验证过的 peer**，随后自己用 `ctx.get("connection")` 复查一遍 —— 而 manager
+半边读不到 `connection`（不在 `inject` 并集里，服务查找按 isolate 作用域解析），`ctx.get`
+返回 `undefined`，于是落到 `decision = { status: 503, reason: "auth-unavailable" }`。
+
+改法：handler 补上第三参 `peer`，`rejectionFor(req, peer)` 在内核给了 peer 时以它为准
+（非 owner 仍 403、peer 已 abort 仍 401），不再自行重查；只有 peer 缺席（旧宿主 /
+anonymous 路由）才回落到原来的兼容逻辑。安全姿态未放松。
+
+### 增：鉴权拒绝原因落盘
+
+拒绝时把 `source` / `reason` / `status` / `hasCookie` / `connectionPresent` 一并写进
+`$DSH_HOME/dsh-wm-toolkit.log`。在此之前日志里只有一句笼统的「认证服务不可用」，
+无法区分是「连接层服务取不到」还是「admit 抛错」，排查只能靠猜。
+
+### 测试
+
+`parts/manager/tests/wm-manager-api-auth.test.mjs` 新增 3 条回归（内核放行 owner peer →
+放行；非 owner → 403；peer 已 abort → 401），用例总数 12 → 15。已验证这 3 条在修复前
+失败（12/15）、修复后通过（15/15）。
+
 ## 0.2.21 — 2026-11-06（适配 DSH 0.2.2-rc.1）
 
 ### 新：「迁移工作区」搬进工作区行右键菜单
