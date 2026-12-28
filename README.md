@@ -107,10 +107,7 @@ DSH 的插件列表按**包 / 插件 id** 逐行列出的，所以"装上去就�
 
 ## 兼容性
 
-- 目标：DeepSeek Harness（`dsh`）Web 端，`engines.dsh ^0.1.5-rc.1 || ^0.2.0-rc.1 || ^0.2.1-rc.1`；Node ≥ 22。
-  （写成显式 `||` 分支而不是 `>=0.1.5-rc.1`：node-semver 只放行「范围内某个比较符与该版本的
-  `major.minor.patch` 元组一致、且自身带预发布标签」的预发布版，宽泛的 `>=0.1.5-rc.1`
-  在 `0.2.1` 元组上没有带预发布标签的比较符，会**静默排除**整个 0.2.x 预发布线。）
+- 目标：DeepSeek Harness（`dsh`）Web 端，`engines.dsh >=0.1.5-rc.1`（不设版本上限）；Node ≥ 22。已在 `0.4.0-rc.1` 上完成适配与加载验证。
 - 只使用 DSH 官方扩展点与公开服务（`webServer` / `sessions` / `agents` / `sessionPersistence` /
   `workspaceRegistry` / `agentPresets` / `settings` / `storageDomain` / `sessionQuery`），
   不修改引擎与官方 UI 包。

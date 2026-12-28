@@ -4,6 +4,18 @@
 半边各自的详细变更史保留在 `parts/recall/CHANGELOG-WM.md` 与 `parts/manager/CHANGELOG.md`；
 本文件只记录**面向使用者**的包级版本。
 
+## 0.2.24 — 2026-12-29
+
+### 修：适配 DeepSeek Harness 0.4 的工作区与环境接口
+
+- 会话管理半边改用 DSH 0.4 的工作区公共接口：目录从工作区环境资源读取，通过 `Environments.setResources` 更新，会话归属使用 `attachSession` / `detachSession` / `unarchiveSession`；启动自愈不再依赖已移除的 `workspace.record` / `workspace.path` 与 `registry.sessionPaths`。
+- 回忆半边兼容新的归档恢复接口与消息列宽度变量重置。
+- `engines.dsh` 改为 `>=0.1.5-rc.1`，不再设置版本上限。
+
+### 测试
+
+- 重新构建 `lib/` 后运行 `node tests/run-all.mjs`，24 个套件全部通过；已在 DSH 0.4.0-rc.1 上完成插件加载验证。
+
 ## 0.2.23 — 2026-12-14
 
 ### 修：确认删除后没反应（会话管理半边 503）

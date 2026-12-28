@@ -65,6 +65,22 @@ function liveWriterOf(persistence, sessionId) {
   return typeof writers?.get === "function" ? writers.get(sessionId) : undefined;
 }
 
+/** Session accounting across DSH 0.3 (record.sessionIds) and 0.4 (sessionIds). */
+function workspaceSessionIds(entity) {
+  if (Array.isArray(entity?.record?.sessionIds)) return [...entity.record.sessionIds];
+  return Array.isArray(entity?.sessionIds) ? [...entity.sessionIds] : [];
+}
+/** Workspace directory across DSH 0.3 (entity.path) and 0.4 (environment resources). */
+function workspacePathOf(registry, entity) {
+  if (typeof entity?.path === "string" && entity.path.length > 0) return entity.path;
+  if (typeof entity?.record?.path === "string" && entity.record.path.length > 0) return entity.record.path;
+  const environments = registry?.environments;
+  if (environments === undefined || typeof environments.mainDirectory !== "function") return undefined;
+  const environmentId = entity?.defaultEnvironmentId ?? entity?.record?.defaultEnvironmentId;
+  if (environmentId === undefined) return undefined;
+  try { return environments.mainDirectory(environmentId); } catch { return undefined; }
+}
+
 /**
  * Retarget the existing live JSONL writer after its artifact is relocated.
  * The agent loop retains the original SessionHandle until the agent is
@@ -422,6 +438,10 @@ export function apply(ctx) {
   /** Remove one id from the registry-global archive set (durable, serialized). */
   const unarchiveSession = async (sessionId) => {
     const registry = ctx.workspaceRegistry;
+    if (typeof registry.unarchiveSession === "function") {
+      await registry.unarchiveSession(sessionId);
+      return;
+    }
     await registry.enqueueOperation(async () => {
       const state = registry.requireState();
       if (!state.archivedSessionIds.includes(sessionId)) return;
@@ -444,14 +464,12 @@ export function apply(ctx) {
   /** Ordered workspace projection for the client. */
   const listWorkspaces = () => {
     return ctx.workspaceRegistry.list().map((entity) => {
-        const rawIds = Array.isArray(entity.record?.sessionIds)
-          ? [...entity.record.sessionIds]
-          : [...entity.sessionIds];
+        const rawIds = workspaceSessionIds(entity);
         return {
                   id: entity.id,
                   name: entity.title || entity.id,
           title: entity.title || entity.id,
-          path: entity.path,
+          path: workspacePathOf(ctx.workspaceRegistry, entity),
                   sessionCount: rawIds.length,
           sessionIds: rawIds
           };
@@ -519,7 +537,12 @@ ${rest}`, "utf8");
         error.code = "workspace-not-found";
         throw error;
       }
-      const targetPath = target.path;
+      const targetPath = workspacePathOf(registry, target);
+      if (typeof targetPath !== "string" || targetPath.length === 0) {
+        const error = new Error(`目标工作区没有可用目录: ${targetWorkspaceId}`);
+        error.code = "workspace-path-unavailable";
+        throw error;
+      }
 
       // Fast path: the common case -- the session is already in the
       // persistence index -- costs one .list() + .find(). The previous
@@ -564,8 +587,7 @@ ${rest}`, "utf8");
              forever ("未分组对话 → 移动到工作区 不生效"). Attach it instead: the
              canonical-cwd check inside attachSession() passes for exactly this
              case, so this only repairs the missing record entry. */
-          const alreadyAccounted = Array.isArray(target.record?.sessionIds)
-            && target.record.sessionIds.includes(sessionId);
+          const alreadyAccounted = workspaceSessionIds(target).includes(sessionId);
           if (alreadyAccounted) {
             return { ok: true, sessionId, moved: false, message: "会话已属于目标工作区" };
           }
@@ -579,14 +601,18 @@ ${rest}`, "utf8");
             registry.invalidSessionPaths?.delete?.(sessionId);
             const previousHeader = registry.headers?.get?.(sessionId);
             if (previousHeader !== undefined) registry.headers.set(sessionId, { ...previousHeader, cwd: targetPath });
-            await target.mutate((record) => {
-              const ids = Array.isArray(record.sessionIds) ? record.sessionIds : [];
-              return {
-                ...record,
-                sessionIds: ids.includes(sessionId) ? ids : [sessionId, ...ids],
-                updatedAt: new Date().toISOString(),
-              };
-            });
+            if (typeof target.mutate === "function") {
+              await target.mutate((record) => {
+                const ids = Array.isArray(record.sessionIds) ? record.sessionIds : [];
+                return {
+                  ...record,
+                  sessionIds: ids.includes(sessionId) ? ids : [sessionId, ...ids],
+                  updatedAt: new Date().toISOString(),
+                };
+              });
+            } else {
+              throw error;
+            }
             ctx.logger.warn(`session-manager(wm): attachSession failed for "${sessionId}", repaired accounting directly: ${String(error)}`);
           }
           ctx.logger.info(`session-manager(wm): attached already-located session "${sessionId}" to workspace "${target.id}"`);
@@ -679,7 +705,7 @@ ${rest}`, "utf8");
         const oldIndexedPath = registry.sessionPaths?.get?.(sessionId);
         const oldInvalidPath = registry.invalidSessionPaths?.get?.(sessionId);
         const fromWorkspaceIds = registry.list()
-          .filter((entity) => entity.id !== target.id && (entity.record?.sessionIds ?? entity.sessionIds).includes(sessionId))
+          .filter((entity) => entity.id !== target.id && workspaceSessionIds(entity).includes(sessionId))
           .map((entity) => entity.id);
         let targetAttached = false;
         const detachedFrom = [];
@@ -815,14 +841,11 @@ ${rest}`, "utf8");
 
       const entity = registry.list().find((candidate) =>
         (wantedId !== null && candidate.id === wantedId) ||
-        (wantedPath !== null && String(candidate.path).toLowerCase() === wantedPath.toLowerCase()));
+        (wantedPath !== null && String(workspacePathOf(registry, candidate) ?? "").toLowerCase() === wantedPath.toLowerCase()));
       if (entity === void 0) throw new Error("找不到目标工作区");
 
-      const oldPath = entity.path;
-      /* Capture the accounted ids BEFORE repointing the record: entity.sessionIds
-         is filtered by `realpath(cwd) === record.path`, so it empties out the
-         moment the path changes. */
-      const accountedIds = Array.isArray(entity.sessionIds) ? [...entity.sessionIds] : [];
+      const oldPath = workspacePathOf(registry, entity);
+      if (typeof oldPath !== "string" || oldPath.length === 0) throw new Error("找不到目标工作区目录");
 
       /* `intoParent`：客户端给的是「放工作区文件夹的那个文件夹」（系统文件夹选择
          器选出来的目标位置），不是完整目标路径。工作区文件夹保留原名，由这里拼
@@ -970,31 +993,61 @@ ${rest}`, "utf8");
         }
       } catch { /* best-effort */ }
 
-      /* Repoint the record, and account every relocated session explicitly:
-         sessions that were already orphaned (ungrouped but physically inside
-         this folder) are repaired by the same pass. */
-      await entity.mutate((record) => {
-        const existing = Array.isArray(record.sessionIds) ? record.sessionIds : [];
-        const missing = relocation.moved.filter((id) => !existing.includes(id));
-        return {
-          ...record,
-          path: newPath,
-          sessionIds: missing.length === 0 ? existing : [...existing, ...missing],
-          updatedAt: new Date().toISOString(),
-        };
-      });
+      /* Repoint the workspace directory: DSH 0.4 keeps it in the owning
+         environment's resource list, while older hosts stored it on the
+         workspace record. Then account relocated sessions that were previously
+         orphaned; sessions owned by another workspace stay where they are. */
+      const environments = registry.environments;
+      if (environments !== undefined && typeof environments.setResources === "function" && entity.defaultEnvironmentId !== undefined) {
+        const environment = typeof environments.require === "function"
+          ? environments.require(entity.defaultEnvironmentId)
+          : environments.get?.(entity.defaultEnvironmentId);
+        if (environment === undefined || !Array.isArray(environment.resources) || environment.resources.length === 0) {
+          throw new Error(`找不到工作区环境资源: ${entity.defaultEnvironmentId}`);
+        }
+        const nextResources = environment.resources.map((resource, index) =>
+          index === 0 ? { ...resource, kind: "dir", path: newPath } : resource);
+        await environments.setResources(entity.defaultEnvironmentId, nextResources);
+        if (typeof registry.rebuildEntities === "function") {
+          try { registry.rebuildEntities(); } catch { /* best-effort */ }
+        }
+        let fresh = registry.list().find((candidate) => candidate.id === entity.id) ?? entity;
+        const owned = new Set();
+        for (const workspace of registry.list()) {
+          for (const id of workspaceSessionIds(workspace)) owned.add(id);
+        }
+        for (const id of relocation.moved) {
+          if (owned.has(id)) continue;
+          try {
+            await fresh.attachSession(id);
+            owned.add(id);
+          } catch (error) {
+            ctx.logger.warn(`session-manager(wm): 迁移后补挂会话失败 ${id}：${String(error)}`);
+          }
+        }
+      } else {
+        await entity.mutate((record) => {
+          const existing = Array.isArray(record.sessionIds) ? record.sessionIds : [];
+          const missing = relocation.moved.filter((id) => !existing.includes(id));
+          return {
+            ...record,
+            path: newPath,
+            sessionIds: missing.length === 0 ? existing : [...existing, ...missing],
+            updatedAt: new Date().toISOString(),
+          };
+        });
+        try { registry.rebuildEntities?.(); } catch { /* best-effort */ }
+      }
 
-      /* Rebuild entities and re-read the index so the GUI regroups immediately,
-         then report whether membership actually resolves: `record` counts the
-         accounted ids, `visible` the ones that pass the path check. */
-      try { registry.rebuildEntities?.(); } catch { /* best-effort */ }
+      /* Re-read the index so the GUI regroups immediately, then report whether
+         membership actually resolves: accounted vs visible session ids. */
       const membership = { sessionIds: 0, visible: 0 };
       try {
         const fresh = registry.list().find((candidate) => candidate.id === entity.id);
-        membership.sessionIds = Array.isArray(fresh?.record?.sessionIds) ? fresh.record.sessionIds.length : 0;
+        membership.sessionIds = workspaceSessionIds(fresh).length;
         membership.visible = Array.isArray(fresh?.sessionIds) ? fresh.sessionIds.length : 0;
         ctx.logger.info(
-          `session-manager(wm): membership after migration = record ${membership.sessionIds} / visible ${membership.visible} (path=${newPath})`,
+          `session-manager(wm): membership after migration = accounted ${membership.sessionIds} / visible ${membership.visible} (path=${newPath})`,
         );
         for (const id of relocation.moved.slice(0, 20)) {
           let indexed;
@@ -1622,11 +1675,27 @@ ${rest}`, "utf8");
       const validIds = new Set(headerById.keys());
       const pathToWs = new Map();
       for (const ws of allWorkspaces) {
-        pathToWs.set(ws.path, ws);
+        const workspacePath = workspacePathOf(registry, ws);
+        if (typeof workspacePath === "string" && workspacePath.length > 0) {
+          pathToWs.set(workspacePath, ws);
+          pathToWs.set(workspacePath.toLowerCase(), ws);
+        }
+      }
+      const accountedBeforeReconcile = new Set();
+      for (const ws of allWorkspaces) {
+        for (const id of workspaceSessionIds(ws)) accountedBeforeReconcile.add(id);
       }
       // Pass 1: drop ids whose disk artifact no longer exists.
       let removed = 0;
       for (const ws of allWorkspaces) {
+        if (ws.record === undefined) {
+          // DSH 0.4: registry.sessionIds is already filtered by the header index.
+          for (const id of workspaceSessionIds(ws)) {
+            if (validIds.has(id)) continue;
+            try { await ws.detachSession(id); removed += 1; } catch { /* best-effort */ }
+          }
+          continue;
+        }
         const filtered = ws.record?.sessionIds?.filter((id) => validIds.has(id));
         const original = ws.record?.sessionIds ?? [];
         if (filtered && filtered.length !== original.length) {
@@ -1647,10 +1716,24 @@ ${rest}`, "utf8");
       let added = 0;
       for (const header of headers) {
         if (header.cwd === void 0) continue;
-        const ws = pathToWs.get(header.cwd);
+        const ws = pathToWs.get(header.cwd) ?? pathToWs.get(String(header.cwd).toLowerCase());
         if (ws === undefined) continue;
         const rec = ws.record;
-        if (rec === undefined || rec.sessionIds === undefined) continue;
+        if (rec === undefined) {
+          /* DSH 0.4: the Workspace entity exposes attachSession() and derives
+             accounting from the workspace table. Never steal a session already
+             owned by another workspace. */
+          if (accountedBeforeReconcile.has(header.id)) continue;
+          try {
+            await ws.attachSession(header.id);
+            accountedBeforeReconcile.add(header.id);
+            added += 1;
+          } catch (error) {
+            ctx.logger.warn(`session-manager: post-boot attach failed for "${header.id}": ${String(error)}`);
+          }
+          continue;
+        }
+        if (rec.sessionIds === undefined) continue;
         if (rec.sessionIds.includes(header.id)) continue;
         await registry.enqueueOperation(async () => {
           const state = registry.requireState();

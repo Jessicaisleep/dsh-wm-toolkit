@@ -663,6 +663,22 @@ export function apply(ctx) {
     return normalized;
   }
   /**
+   * 会话存在性判定：0.4 的 workspaceRegistry 仍有 sessionKnown，宿主行为变化时退回持久化清单。
+   * 判不了时按存在处理，绝不因能力探测失败误删关系成员。
+   */
+  async function sessionKnownForRelations(registry, sessionId) {
+    if (registry && typeof registry.sessionKnown === 'function') {
+      return await registry.sessionKnown(sessionId);
+    }
+    let persistence = null;
+    try { persistence = ctx.get('sessionPersistence'); } catch (e) { /* service absent */ }
+    if (persistence && typeof persistence.list === 'function') {
+      const headers = await persistence.list();
+      return Array.isArray(headers) ? headers.some((header) => header && header.id === sessionId) : true;
+    }
+    return true;
+  }
+  /**
    * 自愈：把"已经不存在的会话"从版本家族里剔除。
    *
    * 为什么需要：即使某个成员被外部清掉（或被历史版本的行为误伤），派生的关系记录仍会留着
@@ -672,12 +688,15 @@ export function apply(ctx) {
   async function pruneDeadMembers(row) {
     try {
       const registry = ctx.get('workspaceRegistry');
-      if (!registry || typeof registry.sessionKnown !== 'function') return row;
+      if (!registry) return row;
+      let persistence = null;
+      try { persistence = ctx.get('sessionPersistence'); } catch (e) { /* service absent */ }
+      if (typeof registry.sessionKnown !== 'function' && (!persistence || typeof persistence.list !== 'function')) return row;
       const known = [];
       for (const id of row.memberSessionIds) {
         if (id === row.targetSessionId) { known.push(id); continue; }
         let alive = true;
-        try { alive = await registry.sessionKnown(id); } catch { alive = true; } // 判不了就当活着，绝不误删
+        try { alive = await sessionKnownForRelations(registry, id); } catch { alive = true; } // 判不了就当活着，绝不误删
         if (alive) known.push(id);
         else writeLog('warn', 'relations', '剔除已不存在的版本成员', { rowId: row.rowId, sessionId: id });
       }
@@ -753,8 +772,8 @@ export function apply(ctx) {
       }
     }
   }));
-  // 版本翻页器：恢复归档会话（幂等——未归档时为 no-op）。官方无 unarchive API，
-  // 通过 workspaceRegistry 实例的排队操作把 sessionId 从归档集合移除。
+  // 版本翻页器：恢复归档会话（幂等——未归档时为 no-op）。DSH 0.4 提供公共
+  // unarchiveSession；旧宿主保留排队改写归档集合的回退实现。
   disposers.push(ctx.webServer.register({
     kind: 'exact',
     path: '/bubble/unarchive',
@@ -766,7 +785,8 @@ export function apply(ctx) {
         if (!guard(req, res, true, sessionId)) { return; }
         let registry = null;
         try { registry = ctx.get('workspaceRegistry'); } catch (e) { /* service absent */ }
-        if (!registry || typeof registry.enqueueOperation !== 'function' || typeof registry.requireState !== 'function' || typeof registry.setState !== 'function') {
+        const hasPublicUnarchive = registry && typeof registry.unarchiveSession === 'function';
+        if (!registry || (!hasPublicUnarchive && (typeof registry.enqueueOperation !== 'function' || typeof registry.requireState !== 'function' || typeof registry.setState !== 'function'))) {
           writeLog('warn', 'host', 'unarchive: workspaceRegistry 不可用');
           sendJson(res, 200, { ok: false, error: 'registry-unavailable' });
           return;
@@ -776,13 +796,22 @@ export function apply(ctx) {
           const known = await registry.sessionKnown(sessionId);
           if (!known) { sendJson(res, 404, { ok: false, error: 'session-not-found' }); return; }
         }
-        const restored = await registry.enqueueOperation(async () => {
-          const state = registry.requireState();
-          const next = state.archivedSessionIds.filter((id) => id !== sessionId);
-          if (next.length === state.archivedSessionIds.length) return false; // 未归档
-          await registry.setState({ ...state, archivedSessionIds: next });
-          return true;
-        });
+        let restored;
+        if (hasPublicUnarchive) {
+          const wasArchived = Array.isArray(registry.archivedSessionIds)
+            ? registry.archivedSessionIds.includes(sessionId)
+            : true;
+          await registry.unarchiveSession(sessionId);
+          restored = wasArchived;
+        } else {
+          restored = await registry.enqueueOperation(async () => {
+            const state = registry.requireState();
+            const next = state.archivedSessionIds.filter((id) => id !== sessionId);
+            if (next.length === state.archivedSessionIds.length) return false; // 未归档
+            await registry.setState({ ...state, archivedSessionIds: next });
+            return true;
+          });
+        }
         writeLog('info', 'host', 'unarchive 完成', { sessionId, restored });
         sendJson(res, 200, { ok: true, restored });
       } catch (err) {

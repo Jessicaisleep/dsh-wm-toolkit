@@ -3006,7 +3006,7 @@ addToComposer(props.inputActions, bIds);
 
       var rowStyle = { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px", padding: "2px 0" };
       var bubbleStyle = {
-        maxWidth: "min(80%, var(--dsh-chat-content-width, 748px))",
+        maxWidth: "80%",
         background: "var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.12))",
         borderRadius: "14px",
         padding: "8px 14px",
@@ -3304,7 +3304,7 @@ addToComposer(props.inputActions, bIds);
         var editRowStyle = { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px", padding: "2px 16px", boxSizing: "border-box" };
         var editBoxStyle = {
           width: "100%",
-          maxWidth: "var(--dsh-composer-card-max-width, 780px)",
+          maxWidth: "100%",
           boxSizing: "border-box",
           position: "relative",
           background: "var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.12))",
@@ -3993,4 +3993,3 @@ React.createElement(
     return { name: "dsh-message-recall-wm", inject: ["slots", "sessions", "workspaces", "conversation", "locale", "modelDirectories"], apply: apply };
   }
 });
-
